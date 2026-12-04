@@ -42,10 +42,10 @@ runs:
       uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
       with:
         node-version-file: ${{ inputs.working-directory }}/.node-version
-        cache: ${{ steps.ts-info.outputs.manager }}
-        cache-dependency-path: |
-          ${{ inputs.working-directory }}/pnpm-lock.yaml
-          ${{ inputs.working-directory }}/package-lock.json
+        # No cache of the pnpm store: pnpm install took as long without it as with it restored, and setup-node saved a
+        # copy in every pull request and merge train with a new lockfile, which only that ref restores.
+        cache: ${{ steps.ts-info.outputs.manager == 'npm' && 'npm' || '' }}
+        cache-dependency-path: ${{ inputs.working-directory }}/package-lock.json
     - name: typescript | run portable check
       shell: bash
       working-directory: ${{ inputs.working-directory }}
