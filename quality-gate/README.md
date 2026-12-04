@@ -232,6 +232,8 @@ Downloaded binary tools are stored under `QUALITY_GATE_TOOL_CACHE`. Downloads
 such as gofumpt and ast-grep are verified against hardcoded SHA-256 checksums.
 Go tools installed from modules use pinned versions. npm and pnpm quality tools
 use pinned versions through `npx` or the project package manager.
+TypeScript typecheck and test restore and save the npm cache with
+`actions/setup-node`; pnpm projects install without a cache of the pnpm store.
 Python typechecks use pinned `basedpyright@1.39.10`, synchronize the project with
 `uv sync --frozen --all-groups`, and honor project `pyrightconfig.json` or
 `[tool.basedpyright]`/`[tool.pyright]` configuration before using the organization
