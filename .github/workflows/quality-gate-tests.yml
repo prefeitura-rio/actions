@@ -1710,6 +1710,112 @@ jobs:
             exit 1
           }
 
+  error-golangci-lint-sha-mismatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Install mock curl (writes garbage to output file)
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          cat <<'EOF' > "$HOME/.local/bin/curl"
+          #!/usr/bin/env bash
+          set -euo pipefail
+          output_file=""
+          url=""
+          while [[ $# -gt 0 ]]; do
+            case "$1" in
+              -o)
+                output_file="$2"
+                shift 2
+                ;;
+              http*://*)
+                url="$1"
+                shift
+                ;;
+              *)
+                shift
+                ;;
+            esac
+          done
+          if [[ -z "$output_file" ]]; then
+            echo "mock curl error: missing -o destination" >&2
+            exit 2
+          fi
+          if [[ "$url" != *"golangci-lint"* ]]; then
+            echo "mock curl error: unexpected URL: $url" >&2
+            exit 2
+          fi
+          echo "corrupted-golangci-lint" > "$output_file"
+          EOF
+          chmod +x "$HOME/.local/bin/curl"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: run lint on go project with corrupted download
+        id: golangci-lint-mismatch
+        uses: ./quality-gate
+        with:
+          check: app:lint
+          working-directory: quality-gate/go/fixtures/pass
+          expected-failure: true
+        continue-on-error: true
+      - name: assert sha mismatch detected, message correct, file cleaned up
+        env:
+          ACTUAL: ${{ steps.golangci-lint-mismatch.outputs.error_message }}
+        run: |
+          [[ "${{ steps.golangci-lint-mismatch.outcome }}" == "failure" ]] || {
+            echo "::error::Expected action to fail on golangci-lint sha mismatch but it succeeded"
+            exit 1
+          }
+          [[ "$ACTUAL" == *"Error:"* && "$ACTUAL" == *"could not be installed."* && "$ACTUAL" == *"sha256 mismatch for golangci-lint"* && "$ACTUAL" == *"How to fix it:"* ]] || {
+            echo "::error::Expected a structured golangci-lint installation failure, got: '${ACTUAL}'"
+            exit 1
+          }
+          if compgen -G "$HOME/.quality-gate-tools/dl/golangci-lint-*.tar.gz" > /dev/null; then
+            echo "::error::Corrupted golangci-lint archive was not deleted after sha mismatch"
+            exit 1
+          fi
+
+  # The second run of a check restores the Go caches that the first one saved.
+  # The marker is written to the build cache before the first run, so only a
+  # restored cache brings it back after the caches are removed. The fixture is
+  # a copy, so that its cache scope is not saved by any other job.
+  go-cache:
+    name: Go cache / save and restore
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: copy the passing Go fixture
+        run: cp -R quality-gate/go/fixtures/pass quality-gate/go/fixtures/cache-roundtrip
+      - name: mark the build cache
+        run: |
+          mkdir -p "$HOME/.cache/go-build"
+          echo present > "$HOME/.cache/go-build/quality-gate-cache-marker"
+      - name: first run saves the cache
+        uses: ./quality-gate
+        with:
+          check: app:typecheck
+          working-directory: quality-gate/go/fixtures/cache-roundtrip
+      - name: remove the Go caches
+        run: |
+          [[ "$(go env GOCACHE)" == "$HOME/.cache/go-build" ]] || {
+            echo "::error::Expected GOCACHE at $HOME/.cache/go-build, got $(go env GOCACHE)"
+            exit 1
+          }
+          go clean -modcache
+          rm -rf "$HOME/.cache/go-build"
+      - name: second run restores the cache
+        uses: ./quality-gate
+        with:
+          check: app:typecheck
+          working-directory: quality-gate/go/fixtures/cache-roundtrip
+      - name: assert the cache was restored
+        run: |
+          [[ -f "$HOME/.cache/go-build/quality-gate-cache-marker" ]] || {
+            echo "::error::Expected the second run to restore the build cache saved by the first one"
+            exit 1
+          }
+
   error-multi-language-no-override:
     runs-on: ubuntu-latest
     steps:

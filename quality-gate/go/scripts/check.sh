@@ -7,6 +7,8 @@ QUALITY_GATE_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 source "$QUALITY_GATE_ROOT/scripts/lib/diagnostics.sh"
 # shellcheck disable=SC1091
 source "$QUALITY_GATE_ROOT/scripts/lib/tools.sh"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/golangci-lint.sh"
 
 CHECK=
 PROJECT_DIR=.
@@ -38,7 +40,7 @@ ACTION_DIR=$(cd -- "$ACTION_DIR" && pwd)
 qg_tool_cache_init
 cd "$PROJECT_DIR"
 
-GOLANGCI_LINT_VERSION="2.12.2"
+GOLANGCI_LINT_VERSION=
 
 install_format_tools() {
   local output="$QUALITY_GATE_TOOL_DOWNLOADS/gofumpt"
@@ -62,7 +64,9 @@ install_format_tools() {
       "$install_output"
     return 1
   fi
-  if ! install_output=$(GOBIN="$QUALITY_GATE_TOOL_BIN" go install golang.org/x/tools/cmd/goimports@v0.35.0 2>&1); then
+  # setup-go exports GOTOOLCHAIN=local; goimports may require a newer Go than
+  # the project, which go install downloads with GOTOOLCHAIN=auto.
+  if ! install_output=$(GOTOOLCHAIN=auto GOBIN="$QUALITY_GATE_TOOL_BIN" go install golang.org/x/tools/cmd/goimports@v0.35.0 2>&1); then
     qg_format_error \
       "goimports could not be installed." \
       "Run GOBIN=\"$QUALITY_GATE_TOOL_BIN\" go install golang.org/x/tools/cmd/goimports@v0.35.0 locally." \
@@ -71,24 +75,105 @@ install_format_tools() {
   fi
 }
 
+# Succeeds when $1 is a golangci-lint binary of version $2.
+golangci_lint_has_version() {
+  local target=$1
+  local version_pattern="(^|[[:space:]])v?${2//./\\.}([[:space:]]|$)"
+  local version_output
+
+  [[ -x "$target" ]] || return 1
+  version_output=$("$target" version 2>&1) || return 1
+  [[ "$version_output" =~ $version_pattern ]]
+}
+
+install_lint_release() {
+  local checksum=$1
+  local name="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64"
+  local archive="$QUALITY_GATE_TOOL_DOWNLOADS/$name.tar.gz"
+  local target="$QUALITY_GATE_TOOL_BIN/golangci-lint"
+  local install_output
+
+  if ! install_output=$(qg_download_verified \
+    "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/$name.tar.gz" \
+    "$archive" \
+    "$checksum" \
+    golangci-lint 2>&1); then
+    qg_tool_error golangci-lint-install "$(printf 'golangci-lint %s could not be installed.\n%s\nhint: Retry the quality gate after verifying network access.' \
+      "$GOLANGCI_LINT_VERSION" "$install_output")"
+    return 1
+  fi
+  if ! install_output=$({ tar -xzOf "$archive" "$name/golangci-lint" > "$target.tmp" &&
+    chmod 0755 "$target.tmp" &&
+    mv -f "$target.tmp" "$target"; } 2>&1); then
+    rm -f "$target.tmp"
+    qg_tool_error golangci-lint-install "$(printf 'golangci-lint %s could not be extracted.\n%s' \
+      "$GOLANGCI_LINT_VERSION" "$install_output")"
+    return 1
+  fi
+}
+
+install_lint_from_source() {
+  local install_output
+
+  # setup-go exports GOTOOLCHAIN=local; golangci-lint may require a newer Go
+  # than the project, which go install downloads with GOTOOLCHAIN=auto.
+  if ! install_output=$(GOTOOLCHAIN=auto GOBIN="$QUALITY_GATE_TOOL_BIN" go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$GOLANGCI_LINT_VERSION" 2>&1); then
+    qg_tool_error golangci-lint-install "$install_output"
+    return 1
+  fi
+}
+
+# Runs golangci-lint with the project configuration, or with the organization
+# fallback when the project has no .golangci.yml or .golangci.yaml.
+golangci_lint_with_config() {
+  if [[ -f .golangci.yml || -f .golangci.yaml ]]; then
+    golangci-lint "$@"
+  else
+    golangci-lint "$@" --config "$ACTION_DIR/.golangci.yml"
+  fi
+}
+
+# Fails when golangci-lint refuses the Go version the project targets (the
+# toolchain or go directive of go.mod, or run.go): a release binary is built
+# with one Go version and does not lint code for a newer one.
+lint_tool_supports_project() {
+  local output
+
+  if output=$(golangci_lint_with_config config path 2>&1); then
+    return 0
+  fi
+  [[ "$output" != *"used to build golangci-lint is lower than the targeted Go version"* ]]
+}
+
+# Installs the golangci-lint version the project pins (default
+# QG_GOLANGCI_LINT_DEFAULT_VERSION): the release binary, verified by sha256,
+# when the version has a pinned checksum and the runner is Linux x86_64;
+# otherwise, or when the binary does not support the Go version of the
+# project, go install.
 install_lint_tool() {
   local target="$QUALITY_GATE_TOOL_BIN/golangci-lint"
-  local is_valid=false
+  local version checksum
 
-  if [[ -x "$target" ]]; then
-    local version_output
-    version_output=$("$target" version 2>&1 || true)
-    if echo "$version_output" | grep -qE "(^|[[:space:]])${GOLANGCI_LINT_VERSION//./\\.}([[:space:]]|$)"; then
-      is_valid=true
-    fi
+  if ! version=$(qg_golangci_lint_version "$PROJECT_DIR"); then
+    qg_tool_error golangci-lint-install "$version"
+    return 1
+  fi
+  GOLANGCI_LINT_VERSION=$version
+
+  if golangci_lint_has_version "$target" "$GOLANGCI_LINT_VERSION"; then
+    echo "golangci-lint $GOLANGCI_LINT_VERSION: found in the tool cache."
+  elif [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]] && checksum=$(qg_golangci_lint_archive_sha256 "$GOLANGCI_LINT_VERSION"); then
+    install_lint_release "$checksum" || return 1
+    echo "golangci-lint $GOLANGCI_LINT_VERSION: release binary, sha256 verified."
+  else
+    echo "golangci-lint $GOLANGCI_LINT_VERSION: no pinned release binary for this version or platform, installing it with go install."
+    install_lint_from_source
+    return
   fi
 
-  if [[ "$is_valid" != true ]]; then
-    local install_output
-    if ! install_output=$(GOBIN="$QUALITY_GATE_TOOL_BIN" go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$GOLANGCI_LINT_VERSION" 2>&1); then
-      qg_tool_error golangci-lint-install "$install_output"
-      return 1
-    fi
+  if ! lint_tool_supports_project; then
+    echo "golangci-lint $GOLANGCI_LINT_VERSION: this binary does not support the Go version of the project, installing it with go install."
+    install_lint_from_source
   fi
 }
 
@@ -181,11 +266,7 @@ case "$CHECK" in
     ;;
   app:lint)
     install_lint_tool
-    if [[ -f .golangci.yml || -f .golangci.yaml ]]; then
-      qg_run_tool golangci-lint golangci-lint run
-    else
-      qg_run_tool golangci-lint golangci-lint run --config "$ACTION_DIR/.golangci.yml"
-    fi
+    qg_run_tool golangci-lint golangci_lint_with_config run
     ;;
   app:strlint)
     qg_install_ast_grep

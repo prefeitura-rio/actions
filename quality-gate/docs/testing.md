@@ -13,7 +13,13 @@ bash quality-gate/tests/scripts/test-portable.sh
 
 These tests cover language detection, invalid checks, TypeScript framework and
 package-manager metadata, shared error collection, summary rendering, and the
-invocation contract of every language entrypoint. The GitHub workflow remains
+invocation contract of every language entrypoint. For Go they also cover the
+golangci-lint version a project pins (`.golangci-lint-version`,
+`.tool-versions`, `go.mod`, the default, an invalid pin), the cache keys,
+restore keys and directories of each check, and the golangci-lint installation
+of `app:lint` with stubbed `go`, `uname` and `curl`: the `go install` fallback
+when the release binary does not support the project Go version or the version
+has no pinned checksum, and a corrupted release archive. The GitHub workflow remains
 responsible for adapter behavior and fixture coverage, including setup actions,
 action outputs, error relay, and friendly summary-name behavior.
 
@@ -102,6 +108,8 @@ match the project's markers (rejected) and by requesting the correct language
 | `error-ts-no-tsconfig` | package.json without tsconfig.json fails (not detected as TypeScript) |
 | `error-gofumpt-sha-mismatch` | Corrupted gofumpt download triggers sha256 error + cleanup |
 | `error-ast-grep-sha-mismatch` | Corrupted ast-grep download triggers sha256 error + cleanup |
+| `error-golangci-lint-sha-mismatch` | Corrupted golangci-lint release archive triggers a structured sha256 error + cleanup |
+| `go-cache` | A second Go check restores the module and build caches that the first one saved |
 | `error-multi-language-no-override` | Normal check fails on multi-language directory without explicit override |
 | `repo-rule-precedence` | Root `sgconfig.yaml` takes precedence over `.quality-gate/sgconfig.yaml` |
 
