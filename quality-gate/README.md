@@ -156,16 +156,28 @@ the version of its `toolchain` directive when it has one, otherwise its `go`
 directive, so no go command downloads another toolchain. setup-go exports
 `GOTOOLCHAIN=local` to the rest of the job.
 
-Each check except `app:strlint` restores and saves its own caches with
-`actions/cache`: the module cache and the build cache, and for `app:lint` the
-golangci-lint analysis cache too. `go/scripts/cache-key.sh` prints the key, the
-restore keys and the directories. The key changes with the check, the project
-directory, the Go version, the golangci-lint version and configuration,
-`go.mod`, `go.sum` and the ISO week, so the caches are refreshed weekly; the
-restore keys fall back to the newest cache of the same check and project. A
-cache is saved by the default branch when its key is new, and by other refs
-(pull requests, merge trains) only when nothing was restored, because only the
-default branch caches are shared with every branch.
+The checks restore and save their caches with `actions/cache`;
+`go/scripts/cache-key.sh` prints the keys, the restore keys and the
+directories:
+
+| Check | Restores and saves | Also restores |
+|---|---|---|
+| `app:typecheck` | build cache entry: module cache and build cache | — |
+| `app:lint` | golangci-lint analysis cache | the build cache entry of `app:typecheck` |
+| `app:format` | its module and build caches (goimports) | — |
+| `app:test` | its module and build caches (race detector builds) | — |
+| `app:strlint` | — | — |
+
+A key changes with the cache, the project directory, the Go version, the
+golangci-lint version and configuration, `go.mod`, `go.sum` and the ISO week,
+so the caches are refreshed weekly; the restore keys fall back to the newest
+cache of the same check and project. Every ref restores. The `cache-save`
+input decides where a new key is saved: `default-branch` (the default) on the
+repository default branch only, whose caches every branch and pull request
+restores; `always` on any ref; `never` nowhere. A pull request or a merge train
+branch would save a copy that only it can restore. A repository whose default
+branch does not run the checks can save the caches from a workflow that runs
+them on its default branch.
 
 ## Inputs And Outputs
 
@@ -177,6 +189,7 @@ default branch caches are shared with every branch.
 | `working-directory` | no | Project directory; defaults to `.` |
 | `language` | no | `go`, `python`, or `typescript` |
 | `expected-failure` | no | `true` adds a `## Test` section to the summary for expected-failure scenarios |
+| `cache-save` | no | Where the Go checks save a new cache key: `default-branch` (default), `always` or `never` |
 
 ### Outputs
 

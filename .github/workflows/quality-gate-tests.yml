@@ -1775,10 +1775,12 @@ jobs:
             exit 1
           fi
 
-  # The second run of a check restores the Go caches that the first one saved.
-  # The marker is written to the build cache before the first run, so only a
-  # restored cache brings it back after the caches are removed. The fixture is
-  # a copy, so that its cache scope is not saved by any other job.
+  # app:typecheck saves the build cache and app:lint the golangci-lint cache;
+  # app:lint restores both. The markers are written to the caches before the
+  # runs that save them, so only restored caches bring them back after the
+  # caches are removed. cache-save: always saves on this pull request; the
+  # default saves on the default branch only. The fixture is a copy, so that
+  # its cache scope is not saved by any other job.
   go-cache:
     name: Go cache / save and restore
     runs-on: ubuntu-latest
@@ -1787,15 +1789,23 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: copy the passing Go fixture
         run: cp -R quality-gate/go/fixtures/pass quality-gate/go/fixtures/cache-roundtrip
-      - name: mark the build cache
+      - name: mark the build and golangci-lint caches
         run: |
-          mkdir -p "$HOME/.cache/go-build"
+          mkdir -p "$HOME/.cache/go-build" "$HOME/.cache/golangci-lint"
           echo present > "$HOME/.cache/go-build/quality-gate-cache-marker"
-      - name: first run saves the cache
+          echo present > "$HOME/.cache/golangci-lint/quality-gate-cache-marker"
+      - name: typecheck saves the build cache
         uses: ./quality-gate
         with:
           check: app:typecheck
           working-directory: quality-gate/go/fixtures/cache-roundtrip
+          cache-save: always
+      - name: lint saves the golangci-lint cache
+        uses: ./quality-gate
+        with:
+          check: app:lint
+          working-directory: quality-gate/go/fixtures/cache-roundtrip
+          cache-save: always
       - name: remove the Go caches
         run: |
           [[ "$(go env GOCACHE)" == "$HOME/.cache/go-build" ]] || {
@@ -1803,16 +1813,20 @@ jobs:
             exit 1
           }
           go clean -modcache
-          rm -rf "$HOME/.cache/go-build"
-      - name: second run restores the cache
+          rm -rf "$HOME/.cache/go-build" "$HOME/.cache/golangci-lint"
+      - name: lint restores both caches
         uses: ./quality-gate
         with:
-          check: app:typecheck
+          check: app:lint
           working-directory: quality-gate/go/fixtures/cache-roundtrip
-      - name: assert the cache was restored
+      - name: assert the caches were restored
         run: |
           [[ -f "$HOME/.cache/go-build/quality-gate-cache-marker" ]] || {
-            echo "::error::Expected the second run to restore the build cache saved by the first one"
+            echo "::error::Expected app:lint to restore the build cache saved by app:typecheck"
+            exit 1
+          }
+          [[ -f "$HOME/.cache/golangci-lint/quality-gate-cache-marker" ]] || {
+            echo "::error::Expected app:lint to restore the golangci-lint cache it saved"
             exit 1
           }
 

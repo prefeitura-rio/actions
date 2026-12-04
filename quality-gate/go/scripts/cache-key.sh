@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Prints the Go caches of a check as key=value records, one per line:
+# Prints the Go caches of a check as key=value records, one per line. The
+# cache the check restores and saves:
 #   key=<primary key>
 #   restore-key=<key prefix>   (most specific first)
 #   path=<directory>
-# Each check has its own caches: the module cache and the build cache, and
-# for app:lint also the golangci-lint analysis cache. The key changes with the
-# check, the platform, the project, the Go version, the golangci-lint version
-# and configuration, go.mod and go.sum, and every week, so that the caches are
-# refreshed. Prints nothing for app:strlint, which does not use Go.
+# and, for app:lint, the cache it only restores, with extra-key=,
+# extra-restore-key= and extra-path= records.
+# app:typecheck caches the module cache and the build cache (the build
+# cache entry); app:lint the golangci-lint analysis cache, and it restores the
+# build cache entry of app:typecheck for the modules and the export data of
+# the packages; app:format and app:test their own module and build caches.
+# A key changes with the cache, the platform, the project, the Go version,
+# the golangci-lint version and configuration, go.mod and go.sum, and every
+# week, so that the caches are refreshed. Prints nothing for app:strlint,
+# which does not use Go.
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck disable=SC1091
@@ -73,43 +79,61 @@ go_env=$(go env GOVERSION GOMODCACHE GOCACHE)
   IFS= read -r build_cache
 } <<< "$go_env"
 
-paths=()
+go_paths=()
 for dir in "$mod_cache" "$build_cache"; do
   if [[ "$dir" == /* ]]; then
-    paths+=("$dir")
+    go_paths+=("$dir")
   fi
 done
 
-prefix="quality-gate-go-${CHECK#app:}-$(uname -s)-$(uname -m)-$scope"
-versions=$go_version
-fingerprint_input=
-
-if [[ "$CHECK" == app:lint ]]; then
-  # An invalid pinned version fails the check itself, with its diagnostic.
-  lint_version=$(qg_golangci_lint_version "$PROJECT_DIR") || exit 0
-  versions+="-golangci-lint-$lint_version"
-  while IFS= read -r config; do
-    fingerprint_input+=$(printf 'config %s\n' "$(sha256sum < "$config")")$'\n'
-  done < <(qg_golangci_lint_config_files "$PROJECT_DIR" "$ACTION_DIR")
-  paths+=("$(qg_golangci_lint_cache_dir)")
-fi
-
+platform="$(uname -s)-$(uname -m)"
+period=$(date -u +%G-W%V)
+deps=
 for file in go.mod go.sum; do
   if [[ -f "$file" ]]; then
-    fingerprint_input+=$(printf '%s %s\n' "$file" "$(sha256sum < "$file")")$'\n'
+    deps+=$(printf '%s %s\n' "$file" "$(sha256sum < "$file")")$'\n'
   fi
 done
 
-if [[ ${#paths[@]} -eq 0 ]]; then
-  exit 0
-fi
+# print_entry <record prefix> <cache name> <versions> <fingerprint input> <directory>...
+print_entry() {
+  local record=$1
+  local name=$2
+  local versions=$3
+  local fingerprint
+  local prefix="quality-gate-go-$name-$platform-$scope"
+  local dir
 
-fingerprint=$(printf '%s' "$fingerprint_input" | sha256sum)
-fingerprint=${fingerprint:0:16}
-period=$(date -u +%G-W%V)
+  fingerprint=$(printf '%s' "$4" | sha256sum)
+  fingerprint=${fingerprint:0:16}
+  shift 4
+  if [[ $# -eq 0 ]]; then
+    return 0
+  fi
+  printf '%skey=%s-%s-%s-%s\n' "$record" "$prefix" "$versions" "$fingerprint" "$period"
+  printf '%srestore-key=%s-%s-%s-\n' "$record" "$prefix" "$versions" "$fingerprint"
+  printf '%srestore-key=%s-%s-\n' "$record" "$prefix" "$versions"
+  printf '%srestore-key=%s-\n' "$record" "$prefix"
+  for dir in "$@"; do
+    printf '%spath=%s\n' "$record" "$dir"
+  done
+}
 
-printf 'key=%s-%s-%s-%s\n' "$prefix" "$versions" "$fingerprint" "$period"
-printf 'restore-key=%s-%s-%s-\n' "$prefix" "$versions" "$fingerprint"
-printf 'restore-key=%s-%s-\n' "$prefix" "$versions"
-printf 'restore-key=%s-\n' "$prefix"
-printf 'path=%s\n' "${paths[@]}"
+case "$CHECK" in
+  app:typecheck)
+    print_entry "" build "$go_version" "$deps" "${go_paths[@]}"
+    ;;
+  app:lint)
+    # An invalid pinned version fails the check itself, with its diagnostic.
+    lint_version=$(qg_golangci_lint_version "$PROJECT_DIR") || exit 0
+    configs=
+    while IFS= read -r config; do
+      configs+=$(printf 'config %s\n' "$(sha256sum < "$config")")$'\n'
+    done < <(qg_golangci_lint_config_files "$PROJECT_DIR" "$ACTION_DIR")
+    print_entry "" lint "$go_version-golangci-lint-$lint_version" "$configs$deps" "$(qg_golangci_lint_cache_dir)"
+    print_entry extra- build "$go_version" "$deps" "${go_paths[@]}"
+    ;;
+  app:format | app:test)
+    print_entry "" "${CHECK#app:}" "$go_version" "$deps" "${go_paths[@]}"
+    ;;
+esac

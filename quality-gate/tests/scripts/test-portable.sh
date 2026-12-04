@@ -652,11 +652,20 @@ assert_equal \
   "${lint_key%"$WEEK"}"$'\n'"quality-gate-go-lint-Linux-x86_64-backend-go1.26.10-golangci-lint-$QG_GOLANGCI_LINT_DEFAULT_VERSION-"$'\n'"quality-gate-go-lint-Linux-x86_64-backend-" \
   "$(sed -n 's/^restore-key=//p' <<< "$lint_records")" \
   "app:lint restore keys, most specific first"
-assert_equal $'/cache/mod\n/cache/build\n/cache/lint' "$(sed -n 's/^path=//p' <<< "$lint_records")" "app:lint cached directories"
+assert_equal "/cache/lint" "$(sed -n 's/^path=//p' <<< "$lint_records")" "app:lint saves only the golangci-lint cache"
 
 typecheck_records=$(cache_key --check app:typecheck --working-directory "$CACHE_DIR" --scope backend)
+typecheck_key=$(sed -n 's/^key=//p' <<< "$typecheck_records")
+[[ "$typecheck_key" =~ ^quality-gate-go-build-Linux-x86_64-backend-go1\.26\.10-[0-9a-f]{16}-${WEEK}$ ]] ||
+  fail "unexpected app:typecheck cache key: $typecheck_key"
 assert_equal $'/cache/mod\n/cache/build' "$(sed -n 's/^path=//p' <<< "$typecheck_records")" "app:typecheck cached directories"
-assert_contains "$(sed -n 's/^key=//p' <<< "$typecheck_records")" "quality-gate-go-typecheck-Linux-x86_64-backend-go1.26.10-" "app:typecheck cache key"
+assert_equal "" "$(sed -n 's/^extra-key=//p' <<< "$typecheck_records")" "app:typecheck restores no other cache"
+assert_equal "$typecheck_key" "$(sed -n 's/^extra-key=//p' <<< "$lint_records")" "app:lint restores the app:typecheck build cache"
+assert_equal \
+  "$(sed -n 's/^restore-key=//p' <<< "$typecheck_records")" \
+  "$(sed -n 's/^extra-restore-key=//p' <<< "$lint_records")" \
+  "app:lint falls back to the app:typecheck restore keys"
+assert_equal $'/cache/mod\n/cache/build' "$(sed -n 's/^extra-path=//p' <<< "$lint_records")" "app:lint restored build directories"
 assert_equal "" "$(cache_key --check app:strlint --working-directory "$CACHE_DIR" --scope backend)" "app:strlint has no Go cache"
 assert_contains "$(cache_key --check app:test --working-directory "$CACHE_DIR" --scope .)" "key=quality-gate-go-test-Linux-x86_64-root-go1.26.10-" "root project cache scope"
 assert_contains "$(cache_key --check app:format --working-directory "$CACHE_DIR" --scope 'services/api v2')" "key=quality-gate-go-format-Linux-x86_64-services_api_v2-go1.26.10-" "nested project cache scope"
