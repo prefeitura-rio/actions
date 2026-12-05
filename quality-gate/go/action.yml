@@ -8,14 +8,77 @@ inputs:
     description: The project directory to check.
     required: false
     default: .
+  cache-save:
+    description: |
+      When the check saves its Go caches: default-branch saves a new key on the
+      repository default branch only; always saves a new key on any ref; never
+      only restores.
+    required: false
+    default: default-branch
 runs:
   using: composite
   steps:
+    # Installs the toolchain directive of go.mod when it has one, so no go
+    # command downloads it again. The Go caches are restored and saved by the
+    # steps below, not by setup-go: its key would be the same for every check
+    # of the project, and the first check to finish would save a cache with
+    # only what that check used.
     - name: go | setup go
-      uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ inputs.working-directory }}/go.mod
-        cache: true
+        cache: false
+    - name: go | cache key
+      id: cache
+      if: inputs.check != 'app:strlint'
+      continue-on-error: true
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        # Not part of the check: a failure here only skips the cache.
+        BASH_ENV: ''
+        ACTION_DIRECTORY: ${{ github.action_path }}
+        CHECK: ${{ inputs.check }}
+        SCOPE: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        records=$(bash "${ACTION_DIRECTORY}/scripts/cache-key.sh" \
+          --check "$CHECK" \
+          --working-directory "$PWD" \
+          --action-directory "$ACTION_DIRECTORY" \
+          --scope "$SCOPE")
+        if [[ -z "$records" ]]; then
+          exit 0
+        fi
+        delimiter="QUALITY_GATE_CACHE_$(date +%s%N)"
+        {
+          for prefix in "" extra-; do
+            sed -n "s/^${prefix}key=/${prefix}key=/p" <<< "$records"
+            printf '%srestore-keys<<%s\n' "$prefix" "$delimiter"
+            sed -n "s/^${prefix}restore-key=//p" <<< "$records"
+            printf '%s\n' "$delimiter"
+            printf '%spaths<<%s\n' "$prefix" "$delimiter"
+            sed -n "s/^${prefix}path=//p" <<< "$records"
+            printf '%s\n' "$delimiter"
+          done
+        } >> "$GITHUB_OUTPUT"
+    # app:lint also restores the module and build caches that app:typecheck
+    # saves, for the export data of the packages.
+    - name: go | restore build cache
+      if: steps.cache.outputs.extra-key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.cache.outputs.extra-paths }}
+        key: ${{ steps.cache.outputs.extra-key }}
+        restore-keys: ${{ steps.cache.outputs.extra-restore-keys }}
+    - name: go | restore cache
+      id: restore
+      if: steps.cache.outputs.key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.cache.outputs.paths }}
+        key: ${{ steps.cache.outputs.key }}
+        restore-keys: ${{ steps.cache.outputs.restore-keys }}
     - name: go | run portable check
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -29,3 +92,17 @@ runs:
           --check "$CHECK" \
           --working-directory "$PWD" \
           --action-directory "$ACTION_DIRECTORY"
+    # By default only the default branch saves, and its caches are the ones
+    # every branch and pull request restores: a pull request or a merge train
+    # branch would save a copy that only it can restore.
+    - name: go | save cache
+      if: >-
+        steps.cache.outputs.key != '' &&
+        steps.restore.outputs.cache-hit != 'true' &&
+        (inputs.cache-save == 'always' ||
+        (inputs.cache-save != 'never' &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.cache.outputs.paths }}
+        key: ${{ steps.cache.outputs.key }}

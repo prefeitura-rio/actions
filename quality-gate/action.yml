@@ -28,6 +28,14 @@ inputs:
       negative-test fixtures.
     required: false
     default: 'false'
+  cache-save:
+    description: |
+      When the Go checks save their caches: default-branch saves a new key on
+      the repository default branch only, whose caches every branch and pull
+      request restores; always saves a new key on any ref; never only
+      restores. Every ref restores.
+    required: false
+    default: default-branch
 outputs:
   error_message:
     description: Human-readable error message set when the action fails.
@@ -108,6 +116,7 @@ runs:
       with:
         check: ${{ inputs.check }}
         working-directory: ${{ inputs.working-directory }}
+        cache-save: ${{ inputs.cache-save }}
     - name: Run Python quality gate
       if: steps.lang.outputs.name == 'python'
       uses: $/quality-gate/python

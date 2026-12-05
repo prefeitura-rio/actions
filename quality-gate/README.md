@@ -52,7 +52,10 @@ quality-gate/
 │       └── tools.sh                   # Cache and checksum primitives
 ├── go/
 │   ├── action.yml                     # GitHub Go adapter
-│   └── scripts/check.sh               # Go checks
+│   └── scripts/
+│       ├── check.sh                   # Go checks
+│       ├── cache-key.sh               # Go cache key and directories of a check
+│       └── lib/golangci-lint.sh       # golangci-lint version, configuration and cache
 ├── python/
 │   ├── action.yml                     # GitHub Python adapter
 │   └── scripts/check.sh               # Python checks
@@ -146,6 +149,36 @@ The adapter performs these provider-specific operations:
 The adapter does not own formatter, linter, structural-rule, typecheck, or test
 behavior. Those operations live in the portable scripts.
 
+### Go Toolchain And Caches
+
+The Go adapter installs Go with `actions/setup-go` from the project `go.mod`:
+the version of its `toolchain` directive when it has one, otherwise its `go`
+directive, so no go command downloads another toolchain. setup-go exports
+`GOTOOLCHAIN=local` to the rest of the job.
+
+The checks restore and save their caches with `actions/cache`;
+`go/scripts/cache-key.sh` prints the keys, the restore keys and the
+directories:
+
+| Check | Restores and saves | Also restores |
+|---|---|---|
+| `app:typecheck` | build cache entry: module cache and build cache | — |
+| `app:lint` | golangci-lint analysis cache | the build cache entry of `app:typecheck` |
+| `app:format` | its module and build caches (goimports) | — |
+| `app:test` | its module and build caches (race detector builds) | — |
+| `app:strlint` | — | — |
+
+A key changes with the cache, the project directory, the Go version, the
+golangci-lint version and configuration, `go.mod`, `go.sum` and the ISO week,
+so the caches are refreshed weekly; the restore keys fall back to the newest
+cache of the same check and project. Every ref restores. The `cache-save`
+input decides where a new key is saved: `default-branch` (the default) on the
+repository default branch only, whose caches every branch and pull request
+restores; `always` on any ref; `never` nowhere. A pull request or a merge train
+branch would save a copy that only it can restore. A repository whose default
+branch does not run the checks can save the caches from a workflow that runs
+them on its default branch.
+
 ## Inputs And Outputs
 
 ### Inputs
@@ -156,6 +189,7 @@ behavior. Those operations live in the portable scripts.
 | `working-directory` | no | Project directory; defaults to `.` |
 | `language` | no | `go`, `python`, or `typescript` |
 | `expected-failure` | no | `true` adds a `## Test` section to the summary for expected-failure scenarios |
+| `cache-save` | no | Where the Go checks save a new cache key: `default-branch` (default), `always` or `never` |
 
 ### Outputs
 
@@ -229,11 +263,21 @@ standard local `tsc --noEmit` fallback.
 ## Tooling And Configuration
 
 Downloaded binary tools are stored under `QUALITY_GATE_TOOL_CACHE`. Downloads
-such as gofumpt and ast-grep are verified against hardcoded SHA-256 checksums.
-Go tools installed from modules use pinned versions. npm and pnpm quality tools
-use pinned versions through `npx` or the project package manager.
+such as gofumpt, golangci-lint and ast-grep are verified against hardcoded
+SHA-256 checksums. Go tools installed from modules use pinned versions. npm and
+pnpm quality tools use pinned versions through `npx` or the project package
+manager.
 TypeScript typecheck and test restore and save the npm cache with
 `actions/setup-node`; pnpm projects install without a cache of the pnpm store.
+Go lint uses the golangci-lint version that the project pins, read as
+golangci/golangci-lint-action reads it: the first line of
+`.golangci-lint-version`, the `golangci-lint` entry of `.tool-versions`, or a
+`github.com/golangci/golangci-lint/v2` requirement in `go.mod`, in that order;
+without one it uses 2.12.2. A version with a checksum in
+`go/scripts/lib/golangci-lint.sh` (2.12.2) is installed from the release
+archive on Linux x86_64. Other versions and platforms, and projects that target
+a newer Go than the release binary was built with, are installed with
+`go install`, which the Go checksum database verifies.
 Python typechecks use pinned `basedpyright@1.39.10`, synchronize the project with
 `uv sync --frozen --all-groups`, and honor project `pyrightconfig.json` or
 `[tool.basedpyright]`/`[tool.pyright]` configuration before using the organization
@@ -288,9 +332,10 @@ Organization fallback files are stored beside the language adapters:
 - `typescript/.oxlintrc.json`;
 - language-specific ast-grep rules under each `rules/` directory.
 
-> **Note on binary downloads:** Prebuilt binary downloads for `gofumpt` and `ast-grep`
-target Linux x86_64 (`linux_amd64`) environments, matching standard GitHub Actions
-and Linux CI runners. The installers currently always populate the quality-gate
+> **Note on binary downloads:** Prebuilt binary downloads for `gofumpt`,
+`golangci-lint` and `ast-grep` target Linux x86_64 (`linux_amd64`) environments,
+matching standard GitHub Actions and Linux CI runners; elsewhere golangci-lint
+is installed with `go install`. The installers currently always populate the quality-gate
 tool cache, so pre-installing those tools elsewhere in `PATH` does not bypass a
 download on non-x86_64 architectures such as macOS Apple Silicon or ARM64 Linux.
 

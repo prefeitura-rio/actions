@@ -565,4 +565,187 @@ for script in \
   fi
 done
 
+# golangci-lint version pinned by a Go project.
+# shellcheck disable=SC1091
+source "$ROOT/go/scripts/lib/golangci-lint.sh"
+LINT_DIR="$TEMP_DIR/golangci-lint"
+mkdir -p "$LINT_DIR/default" "$LINT_DIR/go-mod" "$LINT_DIR/pseudo" "$LINT_DIR/tool-versions" "$LINT_DIR/version-file" "$LINT_DIR/invalid"
+printf 'module example.com/app\n\ngo 1.26.1\n' > "$LINT_DIR/default/go.mod"
+printf 'module example.com/app\n\ngo 1.26.1\n\nrequire (\n\tgithub.com/golangci/golangci-lint/v2 v2.15.0 // indirect\n)\n' > "$LINT_DIR/go-mod/go.mod"
+printf 'module example.com/app\n\ngo 1.26.1\n\nrequire github.com/golangci/golangci-lint/v2 v2.15.1-0.20261101000000-0123456789ab\n' > "$LINT_DIR/pseudo/go.mod"
+cp "$LINT_DIR/go-mod/go.mod" "$LINT_DIR/tool-versions/go.mod"
+printf 'golang 1.26.1\ngolangci-lint 2.14.0 # lint\n' > "$LINT_DIR/tool-versions/.tool-versions"
+cp "$LINT_DIR/tool-versions/go.mod" "$LINT_DIR/tool-versions/.tool-versions" "$LINT_DIR/version-file/"
+printf '\n  v2.13.1  \n' > "$LINT_DIR/version-file/.golangci-lint-version"
+printf 'latest\n' > "$LINT_DIR/invalid/.golangci-lint-version"
+
+assert_equal "$QG_GOLANGCI_LINT_DEFAULT_VERSION" "$(qg_golangci_lint_version "$LINT_DIR/default")" "default golangci-lint version"
+assert_equal "2.15.0" "$(qg_golangci_lint_version "$LINT_DIR/go-mod")" "golangci-lint version from go.mod"
+assert_equal "$QG_GOLANGCI_LINT_DEFAULT_VERSION" "$(qg_golangci_lint_version "$LINT_DIR/pseudo")" "go.mod pseudo-version is ignored"
+assert_equal "2.14.0" "$(qg_golangci_lint_version "$LINT_DIR/tool-versions")" ".tool-versions takes precedence over go.mod"
+assert_equal "2.13.1" "$(qg_golangci_lint_version "$LINT_DIR/version-file")" ".golangci-lint-version takes precedence over .tool-versions"
+if output=$(qg_golangci_lint_version "$LINT_DIR/invalid"); then
+  fail "an invalid .golangci-lint-version should be rejected"
+fi
+assert_contains "$output" "Invalid golangci-lint version 'latest' in .golangci-lint-version" "invalid golangci-lint version diagnostic"
+qg_golangci_lint_archive_sha256 "$QG_GOLANGCI_LINT_DEFAULT_VERSION" > /dev/null ||
+  fail "the default golangci-lint version should have a pinned archive sha256"
+assert_equal \
+  "$ROOT/go/.golangci.yml" \
+  "$(qg_golangci_lint_config_files "$LINT_DIR/default" "$ROOT/go")" \
+  "organization golangci-lint fallback configuration"
+
+# Go caches of each check. The stub go answers go env and records go install.
+STUB_BIN="$TEMP_DIR/stub-bin"
+STUB_LOG="$TEMP_DIR/stub.log"
+mkdir -p "$STUB_BIN"
+cat > "$STUB_BIN/go" << 'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  env)
+    shift
+    for name in "$@"; do
+      case "$name" in
+        GOVERSION) echo go1.26.10 ;;
+        GOMODCACHE) echo /cache/mod ;;
+        GOCACHE) echo /cache/build ;;
+      esac
+    done
+    ;;
+  install)
+    printf 'go install %s GOTOOLCHAIN=%s\n' "$2" "${GOTOOLCHAIN:-}" >> "$STUB_LOG"
+    printf '#!/usr/bin/env bash\ncase "$1" in\n  version) echo "golangci-lint has version %s built with go1.27.0" ;;\n  config) exit 0 ;;\n  run) echo "0 issues." ;;\nesac\n' \
+      "${2##*@}" > "$GOBIN/golangci-lint"
+    chmod +x "$GOBIN/golangci-lint"
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+EOF
+cat > "$STUB_BIN/uname" << 'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo x86_64 ;;
+esac
+EOF
+chmod +x "$STUB_BIN/go" "$STUB_BIN/uname"
+export STUB_LOG
+
+cache_key() {
+  PATH="$STUB_BIN:$PATH" GOLANGCI_LINT_CACHE=/cache/lint bash "$ROOT/go/scripts/cache-key.sh" \
+    --action-directory "$ROOT/go" "$@"
+}
+
+CACHE_DIR="$TEMP_DIR/cache-project"
+mkdir -p "$CACHE_DIR"
+printf 'module example.com/app\n\ngo 1.26.1\n\ntoolchain go1.26.10\n' > "$CACHE_DIR/go.mod"
+printf 'example.com/dep v1.0.0 h1:abc=\n' > "$CACHE_DIR/go.sum"
+WEEK=$(date -u +%G-W%V)
+
+lint_records=$(cache_key --check app:lint --working-directory "$CACHE_DIR" --scope ./backend/)
+lint_key=$(sed -n 's/^key=//p' <<< "$lint_records")
+[[ "$lint_key" =~ ^quality-gate-go-lint-Linux-x86_64-backend-go1\.26\.10-golangci-lint-${QG_GOLANGCI_LINT_DEFAULT_VERSION//./\\.}-[0-9a-f]{16}-${WEEK}$ ]] ||
+  fail "unexpected app:lint cache key: $lint_key"
+assert_equal \
+  "${lint_key%"$WEEK"}"$'\n'"quality-gate-go-lint-Linux-x86_64-backend-go1.26.10-golangci-lint-$QG_GOLANGCI_LINT_DEFAULT_VERSION-"$'\n'"quality-gate-go-lint-Linux-x86_64-backend-" \
+  "$(sed -n 's/^restore-key=//p' <<< "$lint_records")" \
+  "app:lint restore keys, most specific first"
+assert_equal "/cache/lint" "$(sed -n 's/^path=//p' <<< "$lint_records")" "app:lint saves only the golangci-lint cache"
+
+typecheck_records=$(cache_key --check app:typecheck --working-directory "$CACHE_DIR" --scope backend)
+typecheck_key=$(sed -n 's/^key=//p' <<< "$typecheck_records")
+[[ "$typecheck_key" =~ ^quality-gate-go-build-Linux-x86_64-backend-go1\.26\.10-[0-9a-f]{16}-${WEEK}$ ]] ||
+  fail "unexpected app:typecheck cache key: $typecheck_key"
+assert_equal $'/cache/mod\n/cache/build' "$(sed -n 's/^path=//p' <<< "$typecheck_records")" "app:typecheck cached directories"
+assert_equal "" "$(sed -n 's/^extra-key=//p' <<< "$typecheck_records")" "app:typecheck restores no other cache"
+assert_equal "$typecheck_key" "$(sed -n 's/^extra-key=//p' <<< "$lint_records")" "app:lint restores the app:typecheck build cache"
+assert_equal \
+  "$(sed -n 's/^restore-key=//p' <<< "$typecheck_records")" \
+  "$(sed -n 's/^extra-restore-key=//p' <<< "$lint_records")" \
+  "app:lint falls back to the app:typecheck restore keys"
+assert_equal $'/cache/mod\n/cache/build' "$(sed -n 's/^extra-path=//p' <<< "$lint_records")" "app:lint restored build directories"
+assert_equal "" "$(cache_key --check app:strlint --working-directory "$CACHE_DIR" --scope backend)" "app:strlint has no Go cache"
+assert_contains "$(cache_key --check app:test --working-directory "$CACHE_DIR" --scope .)" "key=quality-gate-go-test-Linux-x86_64-root-go1.26.10-" "root project cache scope"
+assert_contains "$(cache_key --check app:format --working-directory "$CACHE_DIR" --scope 'services/api v2')" "key=quality-gate-go-format-Linux-x86_64-services_api_v2-go1.26.10-" "nested project cache scope"
+
+printf 'example.com/dep v1.1.0 h1:def=\n' > "$CACHE_DIR/go.sum"
+changed_records=$(cache_key --check app:lint --working-directory "$CACHE_DIR" --scope backend)
+[[ "$(sed -n 's/^key=//p' <<< "$changed_records")" != "$lint_key" ]] ||
+  fail "a go.sum change should change the app:lint cache key"
+assert_contains "$changed_records" "restore-key=quality-gate-go-lint-Linux-x86_64-backend-"$'\n' "a go.sum change keeps the broad restore key"
+printf 'version: "2"\n' > "$CACHE_DIR/.golangci.yml"
+[[ "$(cache_key --check app:lint --working-directory "$CACHE_DIR" --scope backend | sed -n 's/^key=//p')" != "$(sed -n 's/^key=//p' <<< "$changed_records")" ]] ||
+  fail "a project golangci-lint configuration should change the app:lint cache key"
+
+# golangci-lint installation of app:lint, with stubs for go, uname and curl.
+LINT_PROJECT="$TEMP_DIR/lint-project"
+mkdir -p "$LINT_PROJECT"
+printf 'module example.com/app\n\ngo 1.27.0\n' > "$LINT_PROJECT/go.mod"
+
+run_lint_check() {
+  local tools=$1
+  shift
+  : > "$ERROR_FILE"
+  : > "$STUB_LOG"
+  PATH="$STUB_BIN:$PATH" QUALITY_GATE_TOOL_CACHE="$tools" QUALITY_GATE_ERROR_FILE="$ERROR_FILE" \
+    bash "$ROOT/go/scripts/check.sh" --check app:lint --working-directory "$LINT_PROJECT" --action-directory "$ROOT/go" "$@"
+}
+
+# A release binary built with an older Go than the project targets.
+mkdir -p "$TEMP_DIR/tools-old-go/bin"
+cat > "$TEMP_DIR/tools-old-go/bin/golangci-lint" << EOF
+#!/usr/bin/env bash
+case "\$1" in
+  version) echo "golangci-lint has version $QG_GOLANGCI_LINT_DEFAULT_VERSION built with go1.26.2" ;;
+  config) echo "Error: can't load config: the Go language version (go1.26) used to build golangci-lint is lower than the targeted Go version (1.27.0)"; exit 3 ;;
+  run) echo "old binary ran"; exit 1 ;;
+esac
+EOF
+chmod +x "$TEMP_DIR/tools-old-go/bin/golangci-lint"
+output=$(run_lint_check "$TEMP_DIR/tools-old-go" 2>&1) || fail "app:lint should build golangci-lint when the binary does not support the project Go version: $output"
+assert_contains "$output" "this binary does not support the Go version of the project, installing it with go install" "golangci-lint Go version fallback notice"
+assert_contains "$output" "0 issues." "golangci-lint built from source runs"
+assert_equal "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$QG_GOLANGCI_LINT_DEFAULT_VERSION GOTOOLCHAIN=auto" "$(<"$STUB_LOG")" "golangci-lint go install fallback"
+
+# A pinned version without a release checksum.
+printf '2.13.1\n' > "$LINT_PROJECT/.golangci-lint-version"
+output=$(run_lint_check "$TEMP_DIR/tools-unpinned" 2>&1) || fail "app:lint should go install a version without a pinned checksum: $output"
+assert_contains "$output" "golangci-lint 2.13.1: no pinned release binary for this version or platform" "unpinned golangci-lint version notice"
+assert_equal "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.1 GOTOOLCHAIN=auto" "$(<"$STUB_LOG")" "unpinned golangci-lint go install"
+
+# An invalid pinned version.
+printf 'latest\n' > "$LINT_PROJECT/.golangci-lint-version"
+if run_lint_check "$TEMP_DIR/tools-invalid" > /dev/null 2>&1; then
+  fail "app:lint should reject an invalid .golangci-lint-version"
+fi
+assert_contains "$(<"$ERROR_FILE")" "Invalid golangci-lint version 'latest' in .golangci-lint-version" "invalid golangci-lint version check diagnostic"
+rm -f "$LINT_PROJECT/.golangci-lint-version"
+
+# A corrupted release archive.
+cat > "$STUB_BIN/curl" << 'EOF'
+#!/usr/bin/env bash
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == -o ]]; then
+    echo corrupted > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 2
+EOF
+chmod +x "$STUB_BIN/curl"
+if run_lint_check "$TEMP_DIR/tools-corrupted" > /dev/null 2>&1; then
+  fail "app:lint should reject a golangci-lint archive with the wrong sha256"
+fi
+lint_install_error=$(<"$ERROR_FILE")
+assert_contains "$lint_install_error" "golangci-lint $QG_GOLANGCI_LINT_DEFAULT_VERSION could not be installed." "golangci-lint archive mismatch diagnostic"
+assert_contains "$lint_install_error" "sha256 mismatch for golangci-lint" "golangci-lint archive sha256 mismatch"
+assert_contains "$lint_install_error" "How to fix it:" "golangci-lint archive mismatch remediation"
+[[ ! -e "$TEMP_DIR/tools-corrupted/dl/golangci-lint-$QG_GOLANGCI_LINT_DEFAULT_VERSION-linux-amd64.tar.gz" ]] ||
+  fail "the corrupted golangci-lint archive should be deleted"
+assert_equal "" "$(<"$STUB_LOG")" "no go install after a corrupted release archive"
+rm -f "$STUB_BIN/curl"
+
 printf 'portable quality-gate script tests passed\n'
