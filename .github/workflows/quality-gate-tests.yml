@@ -11,6 +11,7 @@ on:
       - "sast/opengrep-rules/**"
       - "sast/scripts/**"
       - "sast/tests/**"
+      - ".github/workflows/build-and-release.yml"
       - ".github/workflows/sast.yml"
       - ".github/workflows/quality-gate.yml"
       - ".github/workflows/quality-gate-tests.yml"
@@ -30,6 +31,7 @@ on:
       - "sast/opengrep-rules/**"
       - "sast/scripts/**"
       - "sast/tests/**"
+      - ".github/workflows/build-and-release.yml"
       - ".github/workflows/sast.yml"
       - ".github/workflows/quality-gate.yml"
       - ".github/workflows/quality-gate-tests.yml"
@@ -202,6 +204,8 @@ jobs:
         run: bash release/tests/test-release-workflow.sh
       - name: Run version-autobump guard tests
         run: bash release/tests/test-version-autobump.sh
+      - name: Run build-and-release guard tests
+        run: bash release/tests/test-build-and-release-guard.sh
 
   provenance-scripts:
     name: Provenance scripts
