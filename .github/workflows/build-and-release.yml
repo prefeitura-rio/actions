@@ -128,12 +128,15 @@ jobs:
           HAS_TAG: ${{ steps.version.outputs.has_tag }}
           LAST_TAG: ${{ steps.version.outputs.latest_tag }}
           BUILD_CONTEXT: ${{ inputs.context }}
+          BUILD_DOCKERFILE: ${{ inputs.dockerfile }}
         run: |
           if [[ "$HAS_TAG" == "true" && "$GITHUB_REF" == refs/heads/* ]]; then
             BRANCH="${GITHUB_REF#refs/heads/}"
-            if [[ "$BRANCH" == "main" || "$BRANCH" == "master" ]] &&
-              git --literal-pathspecs diff --quiet "$LAST_TAG" HEAD -- "$BUILD_CONTEXT"; then
-              echo "No changes in $BUILD_CONTEXT since $LAST_TAG — skipping build."
+            DOCKERFILE="${BUILD_DOCKERFILE:-$BUILD_CONTEXT/Dockerfile}"
+            if [[ ( "$BRANCH" == "main" || "$BRANCH" == "master" ) &&
+              -d "$BUILD_CONTEXT" && -f "$DOCKERFILE" && ! -L "$DOCKERFILE" ]] &&
+              git --literal-pathspecs diff --quiet "$LAST_TAG" HEAD -- "$BUILD_CONTEXT" "$DOCKERFILE"; then
+              echo "No changes in the build inputs since $LAST_TAG — skipping build."
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi

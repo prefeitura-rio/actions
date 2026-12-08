@@ -26,11 +26,16 @@ git init -q -b main "$tmp_dir/repo"
 cd "$tmp_dir/repo"
 git config user.name Test
 git config user.email test@example.invalid
-mkdir -p app docs 'app [ui]'
+mkdir -p app docs docker 'app [ui]' 'no-dockerfile'
+for dockerfile in Dockerfile app/Dockerfile docs/Dockerfile 'app [ui]/Dockerfile' docker/app.Dockerfile; do
+  printf 'FROM scratch\n' >"$dockerfile"
+done
+ln -s app.Dockerfile docker/linked.Dockerfile
 printf 'app\n' >app/main.txt
 printf 'docs\n' >docs/readme.txt
 printf 'ui\n' >'app [ui]/main.txt'
-git add app docs 'app [ui]'
+printf 'context without Dockerfile\n' >no-dockerfile/README
+git add .
 git commit -qm initial
 git tag v1.2.3
 
@@ -41,11 +46,12 @@ fail() {
 }
 
 expect_skip() {
-  local scenario=$1 ref=$2 has_tag=$3 last_tag=$4 context=$5 expected=$6 diagnostic=${7:-}
+  local scenario=$1 ref=$2 has_tag=$3 last_tag=$4 context=$5 expected=$6
+  local dockerfile=${7:-} diagnostic=${8:-}
   local output="$tmp_dir/github-output" stderr
   : >"$output"
   if ! stderr=$(GITHUB_REF="$ref" GITHUB_OUTPUT="$output" HAS_TAG="$has_tag" \
-    LAST_TAG="$last_tag" BUILD_CONTEXT="$context" LC_ALL=C \
+    LAST_TAG="$last_tag" BUILD_CONTEXT="$context" BUILD_DOCKERFILE="$dockerfile" LC_ALL=C \
     bash --noprofile --norc -e "$tmp_dir/guard.sh" 2>&1 >/dev/null); then
     fail "$scenario: guard exited with an error: $stderr"
   fi
@@ -60,11 +66,17 @@ expect_skip() {
 
 for branch in main master; do
   expect_skip "$branch, unchanged context" "refs/heads/$branch" true v1.2.3 app true
+  expect_skip "$branch, unchanged explicit Dockerfile outside context" "refs/heads/$branch" true v1.2.3 app true docker/app.Dockerfile
   expect_skip "$branch, first release" "refs/heads/$branch" false '' app false
 done
 for ref in refs/heads/feature refs/heads/feature/main refs/tags/master refs/pull/42/merge; do
   expect_skip "$ref, unchanged context" "$ref" true v1.2.3 app false
 done
+expect_skip 'missing context directory' refs/heads/main true v1.2.3 missing false
+expect_skip 'file instead of context directory' refs/heads/main true v1.2.3 app/main.txt false
+expect_skip 'missing default Dockerfile' refs/heads/main true v1.2.3 no-dockerfile false
+expect_skip 'missing explicit Dockerfile' refs/heads/main true v1.2.3 app false docker/missing.Dockerfile
+expect_skip 'Dockerfile is a symbolic link' refs/heads/main true v1.2.3 app false docker/linked.Dockerfile
 
 printf 'more docs\n' >>docs/readme.txt
 git commit -qam 'change docs'
@@ -77,7 +89,14 @@ expect_skip 'repository-root context changed' refs/heads/main true v1.2.3 . fals
 printf 'changed ui\n' >>'app [ui]/main.txt'
 git commit -qam 'change ui'
 expect_skip 'literal context path with spaces and brackets changed' refs/heads/main true v1.2.3 'app [ui]' false
-expect_skip 'tag cannot be resolved' refs/heads/master true v0.0.0-missing app false git-error
+expect_skip 'tag cannot be resolved' refs/heads/master true v0.0.0-missing app false '' git-error
+
+git tag v1.2.4
+printf 'LABEL version=2\n' >>docker/app.Dockerfile
+git commit -qam 'change only the explicit Dockerfile'
+for branch in main master; do
+  expect_skip "$branch, only the explicit Dockerfile changed" "refs/heads/$branch" true v1.2.4 app false docker/app.Dockerfile
+done
 
 if ((failures > 0)); then
   printf '%d failure(s)\n' "$failures" >&2
