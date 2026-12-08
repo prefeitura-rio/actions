@@ -133,9 +133,11 @@ jobs:
           if [[ "$HAS_TAG" == "true" && "$GITHUB_REF" == refs/heads/* ]]; then
             BRANCH="${GITHUB_REF#refs/heads/}"
             DOCKERFILE="${BUILD_DOCKERFILE:-$BUILD_CONTEXT/Dockerfile}"
+            DOCKERFILE_IGNORE="$DOCKERFILE.dockerignore"
             if [[ ( "$BRANCH" == "main" || "$BRANCH" == "master" ) &&
-              -d "$BUILD_CONTEXT" && -f "$DOCKERFILE" && ! -L "$DOCKERFILE" ]] &&
-              git --literal-pathspecs diff --quiet "$LAST_TAG" HEAD -- "$BUILD_CONTEXT" "$DOCKERFILE"; then
+              -d "$BUILD_CONTEXT" && ! -L "$BUILD_CONTEXT" && -f "$DOCKERFILE" && ! -L "$DOCKERFILE" &&
+              ! -L "$BUILD_CONTEXT/.dockerignore" && ! -L "$DOCKERFILE_IGNORE" ]] &&
+              git --literal-pathspecs diff --quiet "$LAST_TAG" HEAD -- "$BUILD_CONTEXT" "$DOCKERFILE" "$DOCKERFILE_IGNORE"; then
               echo "No changes in the build inputs since $LAST_TAG — skipping build."
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0

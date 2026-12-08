@@ -26,11 +26,16 @@ git init -q -b main "$tmp_dir/repo"
 cd "$tmp_dir/repo"
 git config user.name Test
 git config user.email test@example.invalid
-mkdir -p app docs docker 'app [ui]' 'no-dockerfile'
-for dockerfile in Dockerfile app/Dockerfile docs/Dockerfile 'app [ui]/Dockerfile' docker/app.Dockerfile; do
+mkdir -p app docs docker 'app [ui]' no-dockerfile linked-ignore-context
+for dockerfile in Dockerfile app/Dockerfile docs/Dockerfile 'app [ui]/Dockerfile' \
+  docker/{app,alias-ignore}.Dockerfile linked-ignore-context/Dockerfile; do
   printf 'FROM scratch\n' >"$dockerfile"
 done
+printf 'notes.txt\n' >docker/app.Dockerfile.dockerignore
 ln -s app.Dockerfile docker/linked.Dockerfile
+ln -s app linked-context
+ln -s ../docker/app.Dockerfile.dockerignore linked-ignore-context/.dockerignore
+ln -s app.Dockerfile.dockerignore docker/alias-ignore.Dockerfile.dockerignore
 printf 'app\n' >app/main.txt
 printf 'docs\n' >docs/readme.txt
 printf 'ui\n' >'app [ui]/main.txt'
@@ -77,6 +82,9 @@ expect_skip 'file instead of context directory' refs/heads/main true v1.2.3 app/
 expect_skip 'missing default Dockerfile' refs/heads/main true v1.2.3 no-dockerfile false
 expect_skip 'missing explicit Dockerfile' refs/heads/main true v1.2.3 app false docker/missing.Dockerfile
 expect_skip 'Dockerfile is a symbolic link' refs/heads/main true v1.2.3 app false docker/linked.Dockerfile
+expect_skip 'context is a symbolic link' refs/heads/main true v1.2.3 linked-context false docker/app.Dockerfile
+expect_skip 'context .dockerignore is a symbolic link' refs/heads/main true v1.2.3 linked-ignore-context false
+expect_skip 'Dockerfile-specific ignore file is a symbolic link' refs/heads/main true v1.2.3 app false docker/alias-ignore.Dockerfile
 
 printf 'more docs\n' >>docs/readme.txt
 git commit -qam 'change docs'
@@ -96,6 +104,13 @@ printf 'LABEL version=2\n' >>docker/app.Dockerfile
 git commit -qam 'change only the explicit Dockerfile'
 for branch in main master; do
   expect_skip "$branch, only the explicit Dockerfile changed" "refs/heads/$branch" true v1.2.4 app false docker/app.Dockerfile
+done
+
+git tag v1.2.5
+printf 'main.txt\n' >>docker/app.Dockerfile.dockerignore
+git commit -qam 'change only the Dockerfile-specific ignore file'
+for branch in main master; do
+  expect_skip "$branch, only the Dockerfile-specific ignore file changed" "refs/heads/$branch" true v1.2.5 app false docker/app.Dockerfile
 done
 
 if ((failures > 0)); then
