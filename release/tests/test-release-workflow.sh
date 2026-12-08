@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Structural contract of .github/workflows/release.yml. The workflow is not run
-# by the other release tests, so the order of its steps is checked here.
+# Structural contracts of the release and version-autobump workflows. Check
+# workflow configuration that the tests of the scripts alone cannot exercise.
 # Needs mikefarah's yq (preinstalled on GitHub-hosted runners).
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 workflow="${RELEASE_WORKFLOW:-$script_dir/../../.github/workflows/release.yml}"
+autobump_workflow="${VERSION_AUTOBUMP_WORKFLOW:-$script_dir/../../.github/workflows/version-autobump.yml}"
 
 if ! command -v yq >/dev/null 2>&1; then
   echo "yq is required to run this test." >&2
@@ -98,7 +99,16 @@ message=$(RELEASE_APP_ID="" RELEASE_APP_PRIVATE_KEY="" ENVIRONMENT_NAME=quality-
 [[ "$message" == *"environment 'quality-gate-release'"* ]] || fail "the failure for an empty environment must name the environment, got: $message"
 [[ "$message" == *"forward them by name"* ]] || fail "the failure must tell the caller to forward the secrets by name"
 
+runner_required=$(yq '.on.workflow_call.inputs.runs_on.required' "$autobump_workflow")
+runner_type=$(yq '.on.workflow_call.inputs.runs_on.type' "$autobump_workflow")
+runner_default=$(yq '.on.workflow_call.inputs.runs_on.default' "$autobump_workflow")
+[[ "$runner_required" == false && "$runner_type" == string ]] || fail "version-autobump must accept runs_on as an optional string"
+[[ "$runner_default" == ubuntu-latest ]] || fail "version-autobump must default to ubuntu-latest, got '$runner_default'"
+
+job_runner=$(yq '.jobs.calculate.runs-on' "$autobump_workflow")
+[[ "$job_runner" == "\${{ inputs.runs_on }}" ]] || fail "version-autobump calculate must use the caller's runs_on value, got '$job_runner'"
+
 if ((failures > 0)); then
   exit 1
 fi
-echo "release.yml contract ok"
+echo "release.yml and version-autobump.yml contracts ok"
