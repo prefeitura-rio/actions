@@ -60,7 +60,7 @@ Floating tags are annotated after a successful atomic publication. Their tag
 message identifies the immutable version they point to, for example:
 
 ```text
-Latest release: quality-gate-v1.1.0
+Latest release: my-app-v1.1.0
 ```
 
 `move-floating-tag.sh` pushes the floating tag atomically with a lease on the
@@ -131,15 +131,19 @@ publishes repository-wide tags for this repository:
 
 To roll a consumer back, pin it to a previous `v<X.Y.Z>` tag.
 
-## Manual Quality-Gate Release
+## Quality Gate Releases
 
-Run **Manual Quality Gate Release** from the Actions tab and provide the full
-commit SHA to release plus a version bump. The workflow releases only when
-both `Quality Gate Tests` and `Security` have already completed successfully
-for that exact commit, and the commit is still the tip of `master`.
+The legacy `quality-gate-v<X.Y.Z>` and `quality-gate-latest` tags in
+`prefeitura-rio/actions` are frozen for existing consumers. The archived
+**Quality Gate Release** and **Manual Quality Gate Release** workflows here
+no longer publish or move those tags, even if dispatched manually.
 
-The manual workflow does not rerun the checks. If either required workflow is
-still running or failed, retry the manual dispatch after the checks complete.
+New Quality Gate releases come from the [Quality Gate Release workflow in
+`prefeitura-rio/flakes`](https://github.com/prefeitura-rio/flakes/actions/workflows/quality-gate-release.yml).
+That workflow is separate from [Actions Release](#repository-release-latest-and-vxyz),
+which publishes only this repository's `latest` and `v<X.Y.Z>` tags.
+
+## Contract Tests
 
 Run the contract tests with:
 

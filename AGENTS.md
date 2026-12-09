@@ -7,13 +7,13 @@ README of each directory before changing it.
 
 ## Compatibility
 
-Consumers pin these actions by `@master`, by commit SHA, by the repository
-tags `latest` and `v<X.Y.Z>` or by the tags `quality-gate-v<X.Y.Z>` and
-`quality-gate-latest`. A merge into `master` takes
-effect immediately for every consumer of `@master`, so keep the contract
-backward compatible: inputs, outputs, job and check names, and default
-behavior. Put new behavior behind a new optional input instead of changing an
-existing default.
+Consumers pin these actions by `@master`, by commit SHA, or by the repository
+tags `latest` and `v<X.Y.Z>`. The legacy `quality-gate-v<X.Y.Z>` and
+`quality-gate-latest` tags in this repository are frozen for existing consumers.
+A merge into `master` takes effect immediately for every consumer of `@master`,
+so keep the contract backward compatible: inputs, outputs, job and check names,
+and default behavior. Put new behavior behind a new optional input instead of
+changing an existing default.
 
 ## Tests
 
@@ -150,8 +150,10 @@ hand (`shfmt -d <file>`) when shfmt is available.
 - `Security` (`.github/workflows/ci.yml`, the local `sast` action) runs on
   pushes to `master` and `feat/**`, only when the diff touches the paths listed
   in that workflow; it does not run on pull requests.
-- When both pass for a push to `master`, `Quality Gate Release` publishes
-  `quality-gate-v<X.Y.Z>` and moves `quality-gate-latest`.
+- The legacy `Quality Gate Release` and `Manual Quality Gate Release` workflows
+  here no longer publish or move the frozen `quality-gate-*` tags. New Quality
+  Gate releases come from the [Quality Gate Release workflow in
+  `prefeitura-rio/flakes`](https://github.com/prefeitura-rio/flakes/actions/workflows/quality-gate-release.yml).
 - `Actions Release` (`.github/workflows/actions-release.yml`) moves the tag
   `latest` to the tip of `master` on every push to `master`, and publishes an
   immutable `v<X.Y.Z>` (and moves `latest` to it) when run manually.
