@@ -12,7 +12,7 @@ on:
         description: "Runner label"
         required: false
         type: string
-        default: "ubuntu_latest"
+        default: "ubuntu-latest"
     outputs:
       tag:
         description: "Calculated semantic tag (e.g. v1.0.1 or v1.0.1-rc.12)"
