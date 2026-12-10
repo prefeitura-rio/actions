@@ -4,7 +4,7 @@ name: SAST
 #
 #   jobs:
 #     sast:
-#       uses: prefeitura-rio/actions/.github/workflows/sast.yml@main
+#       uses: prefeitura-rio/actions/.github/workflows/sast.yml@master
 #       secrets:
 #         dd_token: ${{ secrets.DEFECTDOJO_TOKEN }}
 #         ts_tags: ...

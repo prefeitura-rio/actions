@@ -134,9 +134,12 @@ imports:
   - prefrio/devenv/quality-gate.nix
 ```
 
-The old `quality-gate-v1.x` tags are not the source of truth for the new
-Quality Gate. Existing consumers must be migrated before those compatibility
-tags are removed or restored.
+The old `quality-gate-v1.x` tags no longer exist in this repository, and they
+are not the source of truth for the new Quality Gate. Only the
+`quality-gate-latest` tag remains, frozen: a workflow still pinned to a
+`quality-gate-v<X.Y.Z>` tag fails to resolve it. Move it to
+`quality-gate-latest`, `@master` or a commit SHA, or migrate it to the flakes
+profile above.
 
 The adapter performs these provider-specific operations:
 
@@ -438,7 +441,7 @@ For a project with one or more language markers:
 ```yaml
 jobs:
   quality:
-     uses: prefeitura-rio/actions/.github/workflows/quality-gate.yml@quality-gate-v1.0.0
+    uses: prefeitura-rio/actions/.github/workflows/quality-gate.yml@quality-gate-latest
     with:
       project-name: my-project
       working-directory: .

@@ -129,14 +129,17 @@ publishes repository-wide tags for this repository:
   current tip of `master`). The first release is `v1.0.0`. The target must
   still be the tip of `master`; `latest` then points to the new version.
 
-To roll a consumer back, pin it to a previous `v<X.Y.Z>` tag.
+No `v<X.Y.Z>` tag exists until the first **Actions Release** run. Until then,
+roll a consumer back by pinning it to the full SHA of a previous commit of
+`master`; once a `v<X.Y.Z>` is published, pin it to a previous `v<X.Y.Z>` tag.
 
 ## Quality Gate Releases
 
-The legacy `quality-gate-v<X.Y.Z>` and `quality-gate-latest` tags in
-`prefeitura-rio/actions` are frozen for existing consumers. The archived
-**Quality Gate Release** and **Manual Quality Gate Release** workflows here
-no longer publish or move those tags, even if dispatched manually.
+The legacy `quality-gate-v<X.Y.Z>` tags no longer exist in
+`prefeitura-rio/actions`; only the legacy `quality-gate-latest` tag remains,
+frozen for existing consumers. The archived **Quality Gate Release** and
+**Manual Quality Gate Release** workflows here no longer publish or move those
+tags, even if dispatched manually.
 
 New Quality Gate releases come from the [Quality Gate Release workflow in
 `prefeitura-rio/flakes`](https://github.com/prefeitura-rio/flakes/actions/workflows/quality-gate-release.yml).

@@ -8,9 +8,10 @@ README of each directory before changing it.
 ## Compatibility
 
 Consumers pin these actions by `@master`, by commit SHA, or by the repository
-tags `latest` and `v<X.Y.Z>`. The legacy `quality-gate-v<X.Y.Z>` and
-`quality-gate-latest` tags in this repository are frozen for existing consumers.
-A merge into `master` takes effect immediately for every consumer of `@master`,
+tags `latest` and `v<X.Y.Z>` (no `v<X.Y.Z>` exists until the first Actions
+Release run). The legacy `quality-gate-v<X.Y.Z>` tags no longer exist in this
+repository; the legacy `quality-gate-latest` tag is frozen for existing
+consumers. A merge into `master` takes effect immediately for every consumer of `@master`,
 so keep the contract backward compatible: inputs, outputs, job and check names,
 and default behavior. Put new behavior behind a new optional input instead of
 changing an existing default.

@@ -23,21 +23,30 @@ same repository-wide tags, published by the `Actions Release` workflow
 | `latest` | yes | automatically, on every push to `master`, pointing to its tip |
 | `v<X.Y.Z>` | never | on demand: run **Actions Release** from the Actions tab and pick the bump (`patch`, `minor`, `major`); `latest` then points to the new version |
 
+No `v<X.Y.Z>` tag exists until the first **Actions Release** run, so a ref like
+`sast@v1.0.0` does not resolve yet. Until then, pin a full commit SHA to get a
+stable ref or to roll back:
+
 ```yaml
-- uses: prefeitura-rio/actions/sast@latest    # follows master
-- uses: prefeitura-rio/actions/sast@v1.0.0    # stable, use for rollback
+- uses: prefeitura-rio/actions/sast@latest              # follows master
+- uses: prefeitura-rio/actions/sast@<full-commit-sha>   # stable, use for rollback
 ```
 
-Pinning a reusable workflow by `v<X.Y.Z>` also pins the actions and scripts of
-this repository it runs: they are resolved at the commit the caller pinned
-(`$/<path>`, `job.workflow_sha`), and the `Workflow Refs` check keeps it that
-way. The only exception is `.github/workflows/quality-gate.yml` called by
-`@master`, which keeps running `quality-gate@quality-gate-latest`.
+Once a `v<X.Y.Z>` is published, `@v<X.Y.Z>` is the stable ref and the rollback
+target.
 
-The component tags `quality-gate-v<X.Y.Z>` and `quality-gate-latest` are
-frozen with the archived Quality Gate: the quality gate release workflows no
-longer publish or move them (see [`quality-gate/README.md`](quality-gate/README.md)).
-`@master` and commit SHAs keep working.
+Pinning a reusable workflow by a commit SHA or, once published, by `v<X.Y.Z>`
+also pins the actions and scripts of this repository it runs: they are resolved
+at the commit the caller pinned (`$/<path>`, `job.workflow_sha`), and the
+`Workflow Refs` check keeps it that way. The only exception is
+`.github/workflows/quality-gate.yml` called by `@master`, which keeps running
+`quality-gate@quality-gate-latest`.
+
+The component tags `quality-gate-v<X.Y.Z>` no longer exist in this repository;
+only `quality-gate-latest` remains, frozen with the archived Quality Gate: the
+quality gate release workflows no longer publish or move it (see
+[`quality-gate/README.md`](quality-gate/README.md)). `@master` and commit SHAs
+keep working.
 
 ## Quick start — quality-gate
 
