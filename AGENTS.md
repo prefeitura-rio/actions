@@ -78,6 +78,12 @@ is a stub). `test-opengrep-rules.sh` runs that rule with the real `opengrep`
 over workflow fixtures: every mutable `uses:` of a step is flagged except
 `prefeitura-rio/actions` (needs `opengrep` on `PATH` and `jq`; it exits with
 status 2 when `opengrep` is missing).
+`test-run-checkov.sh` checks that `run-checkov.sh` splits `checkov_opts` into
+one argument per word (including the example of the input description) and
+merges every `--skip-check` of it into the single `--skip-check` argument with
+the default list, because checkov 3.3.8 splits a `--skip-check` on commas only
+when it is the only one (needs `bash`, `sed` and coreutils; `checkov` is a
+stub).
 `test-tailscale-networking.sh` checks that `tailscale-networking.sh` picks the
 kernel TUN device or userspace networking with a SOCKS5 proxy (needs `bash`
 and `awk`; the TUN device and `/proc/self/status` are fakes).
@@ -94,6 +100,7 @@ bash sast/tests/test-normalize-ignores.sh
 bash sast/tests/test-summary.sh
 bash sast/tests/test-vulnerability-scan.sh
 bash sast/tests/test-run-opengrep.sh
+bash sast/tests/test-run-checkov.sh
 bash sast/tests/test-opengrep-rules.sh
 bash sast/tests/test-action-tailscale.sh
 bash sast/tests/test-tailscale-networking.sh

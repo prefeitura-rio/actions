@@ -48,7 +48,7 @@ inputs:
     required: false
     default: "3.3.8"
   checkov_opts:
-    description: Extra arguments passed to checkov (e.g. --skip-path node_modules --skip-check CKV_DOCKER_2)
+    description: Extra arguments passed to checkov, separated by whitespace and without quoting (e.g. --skip-path node_modules --skip-check CKV_DOCKER_2); every --skip-check is added to the default list of skipped checks
     required: false
     default: ""
   ts_tags:
