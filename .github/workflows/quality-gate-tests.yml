@@ -240,6 +240,8 @@ jobs:
         run: bash sast/tests/test-workflow-secrets.sh
       - name: Run run-opengrep.sh argument tests
         run: bash sast/tests/test-run-opengrep.sh
+      - name: Run run-checkov.sh argument tests
+        run: bash sast/tests/test-run-checkov.sh
       # Same version and sha256 as sast/scripts/prepare-tool-cache.sh and
       # sast/scripts/install-tools.sh; bump them together.
       - name: Install opengrep
