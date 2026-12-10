@@ -74,15 +74,16 @@ either OAuth credential is empty, and wires the `ts_networking` mode into
 `github-actions-mutable-action-tag`, replaced by
 `ci-github-actions-mutable-action-tag`, and that Quality Gate Tests installs
 the opengrep the action pins (needs `bash`, `jq`, `grep` and `sed`; `opengrep`
-is a stub). `test-run-checkov.sh` checks that `run-checkov.sh` splits
-`checkov_opts` into one argument per word (including the example of the input
-description) and merges every `--skip-check` of it into the single
-`--skip-check` argument with the default list, because checkov 3.3.8 splits a
-`--skip-check` on commas only when it is the only one (needs `bash` and
-coreutils; `checkov` is a stub). `test-opengrep-rules.sh` runs that rule with the real `opengrep`
+is a stub). `test-opengrep-rules.sh` runs that rule with the real `opengrep`
 over workflow fixtures: every mutable `uses:` of a step is flagged except
 `prefeitura-rio/actions` (needs `opengrep` on `PATH` and `jq`; it exits with
 status 2 when `opengrep` is missing).
+`test-run-checkov.sh` checks that `run-checkov.sh` splits `checkov_opts` into
+one argument per word (including the example of the input description) and
+merges every `--skip-check` of it into the single `--skip-check` argument with
+the default list, because checkov 3.3.8 splits a `--skip-check` on commas only
+when it is the only one (needs `bash`, `sed` and coreutils; `checkov` is a
+stub).
 `test-tailscale-networking.sh` checks that `tailscale-networking.sh` picks the
 kernel TUN device or userspace networking with a SOCKS5 proxy (needs `bash`
 and `awk`; the TUN device and `/proc/self/status` are fakes).
